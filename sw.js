@@ -1,6 +1,6 @@
 // ASH Note 서비스 워커: 앱 파일을 기기에 저장해 두어 인터넷 없이도 열리게 함
 // 앱을 고쳐서 다시 올릴 때는 아래 VERSION 숫자를 올려 주세요.
-const VERSION = 'v2';
+const VERSION = 'v3';
 const APP_CACHE = 'ash-note-app-' + VERSION;
 const LIB_CACHE = 'ash-note-lib';          // PDF 읽기 도구(pdf.js) 보관
 const APP_FILES = [
