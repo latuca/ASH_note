@@ -2105,33 +2105,88 @@ window.addEventListener('pagehide', () => { if (dirty) saveNow(); });
 /* ---------- 앱 설치 (PWA) ---------- */
 (() => {
   const btn = document.getElementById('installApp');
+  const ua = navigator.userAgent;
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const say = (msg, ms) => { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), ms || 4000); };
+  const isIOS = /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isAndroid = /android/i.test(ua);
+  const isKakao = /KAKAOTALK/i.test(ua);
+  // 카카오톡·네이버·인스타그램·페이스북·라인 등 앱 안의 브라우저 (설치 불가)
+  const inApp = isKakao || /NAVER\(inapp|Instagram|FBAN|FBAV|Line\/|DaumApps|everytimeApp|; wv\)/i.test(ua);
+  const say = (msg, ms) => { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(say.t); say.t = setTimeout(() => t.classList.remove('show'), ms || 4000); };
+  const closeMenus = () => document.querySelectorAll('.menu').forEach(m => m.classList.remove('open'));
   let deferred = null;
 
   // 오프라인 실행용 서비스 워커 (https 주소에서만 동작, 파일로 열면 건너뜀)
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')){
     window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
-    // 노트가 브라우저 정리 때 지워지지 않게 '영구 보관' 요청
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   }
+  if (standalone) return;                       // 이미 앱으로 실행 중이면 설치 안내 없음
 
-  if (standalone) return;                       // 이미 앱으로 실행 중이면 설치 메뉴 숨김
-  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; btn.hidden = false; });
-  if (isIOS && location.protocol === 'https:') btn.hidden = false;
-  btn.onclick = async () => {
-    document.querySelectorAll('.menu').forEach(m => m.classList.remove('open'));
-    if (deferred){
-      deferred.prompt();
-      const r = await deferred.userChoice.catch(() => null);
-      deferred = null; btn.hidden = true;
-      if (r && r.outcome === 'accepted') say('설치했어요. 홈 화면(바탕화면)의 ASH Note 아이콘으로 여세요.');
-    } else if (isIOS){
-      say('사파리 아래쪽 [공유] 버튼 → [홈 화면에 추가]를 누르면 설치돼요.', 6000);
+  // 앱 안의 브라우저에서 크롬·사파리로 열기
+  function openExternal(){
+    const url = location.href;
+    if (isKakao){ location.href = 'kakaotalk://web/openExternal?url=' + encodeURIComponent(url); return; }
+    if (isAndroid){
+      location.href = 'intent://' + url.replace(/^https?:\/\//, '') + '#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=' + encodeURIComponent(url) + ';end';
+      return;
     }
+    say('오른쪽 아래(또는 위) 메뉴에서 "Safari로 열기"를 눌러 주세요.', 6000);
+  }
+  function manualGuide(){
+    if (isIOS) say('사파리 아래쪽 [공유] 버튼 → [홈 화면에 추가]를 누르면 설치돼요.', 6500);
+    else if (isAndroid) say('크롬 오른쪽 위 ⋮ 메뉴 → [홈 화면에 추가] 또는 [앱 설치]를 눌러 주세요.', 6500);
+    else say('주소창 오른쪽의 설치 아이콘(⊕)을 누르거나, 브라우저 메뉴 → [앱 설치]를 눌러 주세요. 크롬·엣지에서 설치할 수 있어요.', 7000);
+  }
+
+  // 위쪽 안내 띠
+  function banner(text, actLabel, act, onClose){
+    const el = document.createElement('div');
+    el.id = 'installBanner';
+    el.innerHTML = '<span></span><button class="ib-act"></button><button class="ib-x" aria-label="닫기">✕</button>';
+    el.querySelector('span').textContent = text;
+    el.querySelector('.ib-act').textContent = actLabel;
+    el.querySelector('.ib-act').onclick = act;
+    el.querySelector('.ib-x').onclick = () => { el.remove(); onClose && onClose(); };
+    const st = document.createElement('style');
+    st.textContent = '#installBanner{position:fixed;left:8px;right:8px;top:calc(8px + env(safe-area-inset-top));z-index:50;display:flex;align-items:center;gap:8px;'
+      + 'background:#1c3b9c;color:#fff;border-radius:14px;padding:10px 8px 10px 14px;box-shadow:0 6px 20px rgba(0,0,0,.25);font-size:14px;line-height:1.4}'
+      + '#installBanner span{flex:1}#installBanner button{border:none;border-radius:10px;font:inherit;cursor:pointer}'
+      + '#installBanner .ib-act{background:#ffd43b;color:#1c1c1c;font-weight:700;padding:9px 12px;white-space:nowrap}'
+      + '#installBanner .ib-x{background:none;color:#fff;width:34px;height:34px;font-size:16px;opacity:.8}';
+    document.head.appendChild(st); document.body.appendChild(el);
+    return el;
+  }
+
+  btn.hidden = false;
+  btn.onclick = async () => {
+    closeMenus();
+    if (inApp){ openExternal(); return; }
+    if (!deferred){ manualGuide(); return; }
+    const ev = deferred, t0 = Date.now();
+    try {
+      ev.prompt();
+      const r = await ev.userChoice;
+      deferred = null;
+      if (r && r.outcome === 'accepted'){ say('설치했어요. 홈 화면(바탕화면)의 ASH Note 아이콘으로 여세요.'); btn.hidden = true; }
+      else if (Date.now() - t0 < 600) manualGuide();   // 설치 창이 뜨지도 않고 끝난 경우
+    } catch (_) { deferred = null; manualGuide(); }
   };
-  window.addEventListener('appinstalled', () => { btn.hidden = true; });
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferred = e; });
+  window.addEventListener('appinstalled', () => { btn.hidden = true; const b = document.getElementById('installBanner'); if (b) b.remove(); });
+
+  const shown = k => { try { return localStorage.getItem(k); } catch (_) { return null; } };
+  const mark = k => { try { localStorage.setItem(k, '1'); } catch (_) {} };
+  window.addEventListener('load', () => setTimeout(() => {
+    if (inApp){
+      banner(isKakao ? '카카오톡 안에서는 앱 설치가 안 돼요. ' + (isIOS ? '사파리로' : '크롬으로') + ' 열어 설치해 주세요.'
+                     : '이 화면에서는 앱 설치가 안 돼요. ' + (isIOS ? '사파리로' : '크롬으로') + ' 열어 주세요.',
+             isIOS ? '사파리로 열기' : '크롬으로 열기', openExternal);
+    } else if (location.protocol === 'https:' && !shown('ashnote.installTip')){
+      const b = banner('ASH Note를 앱으로 설치하면 홈 화면에서 바로 열 수 있어요.', '설치하기',
+        () => { b.remove(); mark('ashnote.installTip'); btn.onclick(); }, () => mark('ashnote.installTip'));
+    }
+  }, 3300));
 })();
 </script>
 </body>
